@@ -1,0 +1,138 @@
+version: "3.8"
+
+services:
+  timescaledb:
+    image: timescale/timescaledb:latest-pg14
+    container_name: exchange-timescaledb
+    ports:
+      - "${PG_PORT:-55432}:5432"
+    environment:
+      POSTGRES_DB: ${PG_DATABASE:-exchange_db}
+      POSTGRES_USER: ${PG_USER:-exchange_user}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-exchange_password}
+    volumes:
+      - timescale-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-exchange_user} -d ${PG_DATABASE:-exchange_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: exchange-redis
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  engine:
+    image: node:20-alpine
+    container_name: exchange-engine
+    working_dir: /app
+    volumes:
+      - ./v2-backend/engine:/app
+      - engine-data:/data
+    environment:
+      REDIS_URL: redis://redis:6379
+      WITH_SNAPSHOT: "true"
+      SNAPSHOT_PATH: /data/snapshot.json
+      EVENT_LOG_PATH: /data/events.jsonl
+    command: sh -c "npm install && npm run build && node dist/index.js"
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  api:
+    image: node:20-alpine
+    container_name: exchange-api
+    working_dir: /app
+    volumes:
+      - ./v2-backend/api:/app
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      PORT: 3000
+      REDIS_URL: redis://redis:6379
+      PG_HOST: timescaledb
+      PG_PORT: 5432
+      PG_USER: ${PG_USER:-exchange_user}
+      PG_PASSWORD: ${PG_PASSWORD:-exchange_password}
+      PG_DATABASE: ${PG_DATABASE:-exchange_db}
+      ENGINE_REQUEST_TIMEOUT_MS: ${ENGINE_REQUEST_TIMEOUT_MS:-5000}
+    command: sh -c "npm install && npm run build && node dist/index.js"
+    depends_on:
+      redis:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+      engine:
+        condition: service_started
+    restart: unless-stopped
+
+  ws:
+    image: node:20-alpine
+    container_name: exchange-ws
+    working_dir: /app
+    volumes:
+      - ./v2-backend/ws:/app
+    ports:
+      - "${WS_PORT:-3001}:3001"
+    environment:
+      WS_PORT: 3001
+      REDIS_URL: redis://redis:6379
+    command: sh -c "npm install && npm run build && node dist/index.js"
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db-worker:
+    image: node:20-alpine
+    container_name: exchange-db-worker
+    working_dir: /app
+    volumes:
+      - ./v2-backend/db:/app
+    environment:
+      REDIS_URL: redis://redis:6379
+      PG_HOST: timescaledb
+      PG_PORT: 5432
+      PG_USER: ${PG_USER:-exchange_user}
+      PG_PASSWORD: ${PG_PASSWORD:-exchange_password}
+      PG_DATABASE: ${PG_DATABASE:-exchange_db}
+    command: sh -c "npm install && npm run build && node dist/seed-db.js && node dist/index.js"
+    depends_on:
+      redis:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    image: node:20-alpine
+    container_name: exchange-frontend
+    working_dir: /app
+    volumes:
+      - ./v2-backend/frontend:/app
+    ports:
+      - "3002:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:3000/api/v1
+      NEXT_PUBLIC_WS_URL: ws://localhost:3001
+    command: sh -c "npm install && npm run dev"
+    depends_on:
+      - api
+      - ws
+    restart: unless-stopped
+
+volumes:
+  timescale-data:
+  redis-data:
+  engine-data:

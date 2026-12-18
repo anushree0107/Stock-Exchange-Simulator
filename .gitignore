@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build artifacts
+dist/
+**/dist/
+.next/
+**/.next/
+out/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Runtime persistence files
+snapshot.json
+snapshot.json.tmp
+events.jsonl
+**/snapshot.json
+**/snapshot.json.tmp
+**/events.jsonl
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
